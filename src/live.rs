@@ -1,9 +1,8 @@
-use std::cell::RefCell;
-
 use bmc_wasm_sdk::*;
 
 use crate::feed::{Bet, Person, date};
 use crate::model::{Rotation, finished, navigate, visible};
+use crate::portraits::{PortraitCache, Portraits};
 
 const FEED: &str = "https://nexus.braiinsforge.com/api/v1/data/kicomtracker/wagers";
 const CACHE: &str = "kicom.snapshot.v2";
@@ -45,10 +44,11 @@ struct State {
     touched: bool,
 }
 
-thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State::default());
-    static POLL: RefCell<Option<PollHandle>> = const { RefCell::new(None) };
-    static BUTTON_SKINS: RefCell<[Option<ButtonSkin>; 2]> = const { RefCell::new([None, None]) };
+struct KicomTracker {
+    state: State,
+    poll: Poll,
+    button_skins: [Option<ButtonSkin>; 2],
+    portraits: Portraits,
 }
 
 fn interval() -> u32 {
@@ -86,62 +86,42 @@ fn parse_snapshot(body: &[u8]) -> Option<Vec<Bet>> {
     Some(bets)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn init() {
-    kv::delete(UNREAD_CACHE);
-    if let Some(body) = kv::get(CACHE).filter(|b| b.len() <= 512_000)
-        && let Some(bets) = parse_snapshot(&body)
-    {
-        STATE.with_borrow_mut(|s| {
-            s.bets = bets;
-            s.loaded = true;
-        });
+impl KicomTracker {
+    fn build_request(&mut self, _poll: &Poll) -> Option<FetchSpec> {
+        Some(FetchSpec::get(FEED))
     }
-    let handle = register_poll(
-        |_| Some(FetchSpec::get(FEED)),
-        on_reply,
-        PollConfig {
-            interval_ms: Some(interval()),
-            ..Default::default()
-        },
-    );
-    POLL.set(Some(handle));
-}
 
-fn on_reply(handle: &PollHandle, response: &FetchResponse) {
-    let parsed = if (200..300).contains(&response.status) && response.body().len() <= 512_000 {
-        parse_snapshot(response.body())
-    } else {
-        None
-    };
-    STATE.with_borrow_mut(|s| {
-        if let Some(bets) = parsed {
+    fn on_reply(&mut self, _poll: &Poll, response: &FetchResponse) -> Verdict {
+        let answered = (200..300).contains(&response.status);
+        let parsed = if answered && response.body().len() <= 512_000 {
+            parse_snapshot(response.body())
+        } else {
+            None
+        };
+        let s = &mut self.state;
+        let verdict = if let Some(bets) = parsed {
             kv::set(CACHE, response.body());
             s.bets = bets;
             s.loaded = true;
             s.error = false;
+            Verdict::Accept
         } else {
             s.error = true;
-            handle.mark_stale();
-        }
-    });
-    request_frame();
-}
+            if answered {
+                // A body that does not parse, such as a newer schema, fails the next try too,
+                // so it waits the interval rather than `retry_ms`.
+                Verdict::RetryAfter(interval())
+            } else {
+                Verdict::Accept
+            }
+        };
+        request_frame();
+        verdict
+    }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn on_params_update() {
-    POLL.with_borrow(|p| {
-        if let Some(handle) = p {
-            handle.set_interval(interval());
-            handle.invalidate();
-        }
-    });
-    request_frame();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn on_system_update() {
-    request_frame();
+    fn on_portrait(&mut self, (): ()) {
+        request_frame();
+    }
 }
 
 fn label(bet: &Bet, now: i64) -> &'static str {
@@ -169,12 +149,6 @@ fn rotation_ms() -> u32 {
         .unwrap_or(15)
         .clamp(5, 120) as u32
         * 1_000
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn on_touch() {
-    STATE.with_borrow_mut(|s| s.touched = true);
-    request_frame();
 }
 
 fn rounded(draws: &mut Vec<Draw>, x: f32, y: f32, w: f32, h: f32, color: Color) {
@@ -259,38 +233,42 @@ fn line(clips: &mut Vec<Node>, rect: [f32; 4], value: &str, min: u16, size: u16,
 
 // SDK nine-patch skins preserve corner radii when buttons stretch to any width.
 // Registration occurs in render scope, once per style; the host switches pressed assets.
-fn button_skin(primary: bool) -> Option<ButtonSkin> {
-    BUTTON_SKINS.with_borrow_mut(|skins| {
-        let index = usize::from(primary);
-        if let Some(skin) = skins[index] {
-            return Some(skin);
-        }
-        let (normal_bytes, pressed_bytes): (&[u8], &[u8]) = if primary {
-            (
-                include_bytes!("../assets/button-mint.png"),
-                include_bytes!("../assets/button-mint-pressed.png"),
-            )
-        } else {
-            (
-                include_bytes!("../assets/button-dark.png"),
-                include_bytes!("../assets/button-dark-pressed.png"),
-            )
-        };
-        let normal = register_bitmap(&format!("kicom.button.{index}.normal"), normal_bytes)?;
-        let pressed = register_bitmap(&format!("kicom.button.{index}.pressed"), pressed_bytes)?;
-        let skin = ButtonSkin {
-            normal: NinePatch::from_id(normal, 12, 12, 12, 12),
-            pressed: Some(NinePatch::from_id(pressed, 12, 12, 12, 12)),
-            text_color: if primary { INK } else { GRAY_10 },
-            pressed_text_color: if primary { INK } else { GRAY_10 },
-            opaque: false,
-        };
-        skins[index] = Some(skin);
-        Some(skin)
-    })
+fn button_skin(skins: &mut [Option<ButtonSkin>; 2], primary: bool) -> Option<ButtonSkin> {
+    let index = usize::from(primary);
+    if let Some(skin) = skins[index] {
+        return Some(skin);
+    }
+    let (normal_bytes, pressed_bytes): (&[u8], &[u8]) = if primary {
+        (
+            include_bytes!("../assets/button-mint.png"),
+            include_bytes!("../assets/button-mint-pressed.png"),
+        )
+    } else {
+        (
+            include_bytes!("../assets/button-dark.png"),
+            include_bytes!("../assets/button-dark-pressed.png"),
+        )
+    };
+    let normal = register_bitmap(&format!("kicom.button.{index}.normal"), normal_bytes)?;
+    let pressed = register_bitmap(&format!("kicom.button.{index}.pressed"), pressed_bytes)?;
+    let skin = ButtonSkin {
+        normal: NinePatch::from_id(normal, 12, 12, 12, 12),
+        pressed: Some(NinePatch::from_id(pressed, 12, 12, 12, 12)),
+        text_color: if primary { INK } else { GRAY_10 },
+        pressed_text_color: if primary { INK } else { GRAY_10 },
+        opaque: false,
+    };
+    skins[index] = Some(skin);
+    Some(skin)
 }
 
-fn control(key: &str, title: &str, width: f32, primary: bool) -> Node {
+fn control(
+    skins: &mut [Option<ButtonSkin>; 2],
+    key: &str,
+    title: &str,
+    width: f32,
+    primary: bool,
+) -> Node {
     // The pinned SDK left-aligns text-only button labels. Keep its button and
     // pressed skins, but put a passive, explicitly centered label over it.
     let size = if width < 100.0 {
@@ -310,7 +288,7 @@ fn control(key: &str, title: &str, width: f32, primary: bool) -> Node {
         size,
         None,
         false,
-        button_skin(primary),
+        button_skin(skins, primary),
     )
     .stretch();
     let label = canvas(
@@ -329,9 +307,17 @@ fn control(key: &str, title: &str, width: f32, primary: bool) -> Node {
     col(props!(width: width, height: 56.0), [button, label])
 }
 
-fn avatar(draws: &mut Vec<Draw>, person: &Person, x: f32, y: f32, size: f32) {
-    if let Some(bitmap) = crate::portraits::get(&person.avatar) {
-        draws.push(Draw::bitmap_id(x, y, size, size, Some(bitmap)));
+/// The bet area of a frame: shapes on its canvas, clipped text on canvases of their own.
+struct Body<'a> {
+    draws: &'a mut Vec<Draw>,
+    clips: &'a mut Vec<Node>,
+    portraits: &'a mut PortraitCache,
+}
+
+fn avatar(body: &mut Body<'_>, person: &Person, x: f32, y: f32, size: f32) {
+    if let Some(bitmap) = body.portraits.get(&person.avatar) {
+        body.draws
+            .push(Draw::bitmap_id(x, y, size, size, Some(bitmap)));
     } else {
         let initials: String = person
             .name
@@ -339,8 +325,8 @@ fn avatar(draws: &mut Vec<Draw>, person: &Person, x: f32, y: f32, size: f32) {
             .take(2)
             .filter_map(|s| s.chars().next())
             .collect();
-        rounded(draws, x, y, size, size, INK);
-        centered(draws, [x, y, size, size], &initials, 24, ACCENT);
+        rounded(body.draws, x, y, size, size, INK);
+        centered(body.draws, [x, y, size, size], &initials, 24, ACCENT);
     }
 }
 
@@ -350,13 +336,7 @@ enum Side {
     Counter,
 }
 
-fn participant(
-    draws: &mut Vec<Draw>,
-    clips: &mut Vec<Node>,
-    person: &Person,
-    side: Side,
-    rect: [f32; 4],
-) {
+fn participant(body: &mut Body<'_>, person: &Person, side: Side, rect: [f32; 4]) {
     let [x, y, w, h] = rect;
     let inset = if h >= 60.0 { 10.0 } else { 4.0 };
     let tall = h >= 60.0;
@@ -374,12 +354,12 @@ fn participant(
             Side::Kicom => KICOM_SIDE,
             Side::Counter => COUNTER_SIDE,
         };
-        rounded(draws, x, y, w, h, color);
+        rounded(body.draws, x, y, w, h, color);
         (x + STRIPE, w - STRIPE)
     } else {
         (x, w)
     };
-    rounded(draws, x, y, w, h, PANEL);
+    rounded(body.draws, x, y, w, h, PANEL);
     let photo = (h - inset * 2.0).min(w * 0.35);
     let tw = w - photo - inset * 3.0;
     let pad = if tall { 6.0 } else { inset };
@@ -394,7 +374,7 @@ fn participant(
         let Some(panel) = panel else {
             let photo = (w - inset * 2.0).min(h - inset * 2.0);
             avatar(
-                draws,
+                body,
                 person,
                 x + (w - photo) / 2.0,
                 y + (h - photo) / 2.0,
@@ -407,20 +387,20 @@ fn participant(
             let badge_h = 18.0;
             let photo = (w - inset * 2.0).min(h - inset * 2.0 - badge_h - gap);
             let top = y + (h - photo - gap - badge_h) / 2.0;
-            avatar(draws, person, x + (w - photo) / 2.0, top, photo);
+            avatar(body, person, x + (w - photo) / 2.0, top, photo);
             [x + inset, top + photo + gap, w - inset * 2.0, badge_h]
         } else {
             let photo = h - inset * 2.0;
             let badge_w = (w - inset * 2.0 - photo - gap).min(46.0);
             let left = x + (w - photo - gap - badge_w) / 2.0;
-            avatar(draws, person, left, y + inset, photo);
+            avatar(body, person, left, y + inset, photo);
             [left + photo + gap, y + (h - 20.0) / 2.0, badge_w, 20.0]
         };
-        rounded(draws, badge[0], badge[1], badge[2], badge[3], panel);
-        centered(draws, badge, &person.position, 14, ink);
+        rounded(body.draws, badge[0], badge[1], badge[2], badge[3], panel);
+        centered(body.draws, badge, &person.position, 14, ink);
         return;
     }
-    avatar(draws, person, x + inset, y + inset, photo);
+    avatar(body, person, x + inset, y + inset, photo);
     let tx = x + photo + inset * 2.0;
     let name_size = if tall { 24 } else { 18 };
     let badge_w = if tall { 64.0 } else { 46.0 };
@@ -429,9 +409,9 @@ fn participant(
         let bh = (h - inset * 2.0).min(36.0);
         let bx = x + w - inset - badge_w;
         let by = y + (h - bh) / 2.0;
-        rounded(draws, bx, by, badge_w, bh, panel);
+        rounded(body.draws, bx, by, badge_w, bh, panel);
         centered(
-            draws,
+            body.draws,
             [bx, by, badge_w, bh],
             &person.position,
             if tall { 20 } else { 16 },
@@ -445,7 +425,7 @@ fn participant(
             tw
         };
         line(
-            clips,
+            body.clips,
             [tx, y + inset, tw, h - inset * 2.0],
             &person.name,
             MIN_TEXT,
@@ -461,7 +441,7 @@ fn participant(
             y + pad
         };
         line(
-            clips,
+            body.clips,
             [tx, top, tw, name_h],
             &person.name,
             MIN_TEXT,
@@ -472,7 +452,7 @@ fn participant(
             return;
         }
         line(
-            clips,
+            body.clips,
             [tx, y + pad + name_h, tw, position_h],
             &person.position,
             MIN_TEXT,
@@ -501,10 +481,10 @@ fn summary(clips: &mut Vec<Node>, rect: [f32; 4], value: &str, color: Color, max
     );
 }
 
-fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f32, wide: bool) {
+fn overview(body: &mut Body<'_>, b: &Bet, w: f32, h: f32, wide: bool) {
     if wide {
         line(
-            clips,
+            body.clips,
             [0.0, 0.0, w - STATUS_W - 16.0, 44.0],
             &b.title,
             18,
@@ -516,67 +496,73 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
         let right = side + gutter;
         let prose = 30;
         if let Some(kicom) = b.people.first() {
-            participant(draws, clips, kicom, Side::Kicom, [0.0, 52.0, side, 64.0]);
+            participant(body, kicom, Side::Kicom, [0.0, 52.0, side, 64.0]);
         }
         let opponents = &b.people[1..];
         let count = opponents.len().clamp(1, 4);
         let tile = (side - 8.0 * (count - 1) as f32) / count as f32;
         for (i, person) in opponents.iter().take(count).enumerate() {
             participant(
-                draws,
-                clips,
+                body,
                 person,
                 Side::Counter,
                 [right + i as f32 * (tile + 8.0), 52.0, tile, 64.0],
             );
         }
-        centered(draws, [side, 52.0, gutter, 64.0], "VS", 20, ACCENT);
+        centered(body.draws, [side, 52.0, gutter, 64.0], "VS", 20, ACCENT);
         let left = if b.outcome.is_empty() && b.metrics.is_empty() {
             w
         } else {
-            draws.push(Draw::rect(w / 2.0, 126.0, 1.0, h - 126.0, PANEL));
+            body.draws
+                .push(Draw::rect(w / 2.0, 126.0, 1.0, h - 126.0, PANEL));
             side
         };
         let first_h = 96.0;
         let second_label = 124.0 + LABEL_GAP + first_h + 6.0;
         let second_top = second_label + LABEL_GAP;
         fit(
-            draws,
+            body.draws,
             [0.0, 124.0, left, LABEL_H],
             "PODMÍNKY SÁZKY",
             LABEL,
             ACCENT,
         );
         summary(
-            clips,
+            body.clips,
             [0.0, 124.0 + LABEL_GAP, left, first_h],
             &b.subject,
             GRAY_10,
             prose,
         );
         fit(
-            draws,
+            body.draws,
             [0.0, second_label, left, LABEL_H],
             "O CO SE HRAJE",
             LABEL,
             ACCENT,
         );
         summary(
-            clips,
+            body.clips,
             [0.0, second_top, left, h - second_top],
             &b.stake,
             GRAY_10,
             prose,
         );
         if !b.outcome.is_empty() {
-            fit(draws, [right, 124.0, side, LABEL_H], "STAV", LABEL, ACCENT);
+            fit(
+                body.draws,
+                [right, 124.0, side, LABEL_H],
+                "STAV",
+                LABEL,
+                ACCENT,
+            );
             let outcome_h = if b.metrics.is_empty() {
                 h - 124.0 - LABEL_GAP
             } else {
                 first_h
             };
             summary(
-                clips,
+                body.clips,
                 [right, 124.0 + LABEL_GAP, side, outcome_h],
                 &b.outcome,
                 GRAY_10,
@@ -585,14 +571,14 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
         }
         if !b.metrics.is_empty() {
             fit(
-                draws,
+                body.draws,
                 [right, second_label, side, LABEL_H],
                 "UKAZATELE",
                 LABEL,
                 ACCENT,
             );
             summary(
-                clips,
+                body.clips,
                 [right, second_top, side, h - second_top],
                 &b.metrics.join(" · "),
                 GRAY_10,
@@ -602,7 +588,7 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
     } else {
         // Compact displays prioritize participant identity.
         let short = h < 240.0;
-        line(clips, [0.0, 0.0, w, 34.0], &b.title, 14, 28, GRAY_10);
+        line(body.clips, [0.0, 0.0, w, 34.0], &b.title, 14, 28, GRAY_10);
         let y = 64.0;
         let tile_h = if short { 44.0 } else { 60.0 };
         // With no room for a section below them, the tiles take the free height.
@@ -613,15 +599,14 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
         };
         let side = (w - 16.0) / 2.0;
         if let Some(kicom) = b.people.first() {
-            participant(draws, clips, kicom, Side::Kicom, [0.0, y, side, tile_h]);
+            participant(body, kicom, Side::Kicom, [0.0, y, side, tile_h]);
         }
         let opponents = &b.people[1..];
         let count = opponents.len().clamp(1, 2);
         let tile = (side - 4.0 * (count - 1) as f32) / count as f32;
         for (i, person) in opponents.iter().take(count).enumerate() {
             participant(
-                draws,
-                clips,
+                body,
                 person,
                 Side::Counter,
                 [side + 16.0 + i as f32 * (tile + 4.0), y, tile, tile_h],
@@ -639,14 +624,14 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
                 side
             };
             fit(
-                draws,
+                body.draws,
                 [0.0, top, left, LABEL_H],
                 "PODMÍNKY SÁZKY",
                 LABEL,
                 ACCENT,
             );
             summary(
-                clips,
+                body.clips,
                 [0.0, top + LABEL_GAP, left, section_h],
                 &b.subject,
                 GRAY_10,
@@ -654,23 +639,29 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
             );
             let lower = top + LABEL_GAP + 8.0 + section_h;
             fit(
-                draws,
+                body.draws,
                 [0.0, lower, left, LABEL_H],
                 "O CO SE HRAJE",
                 LABEL,
                 ACCENT,
             );
             summary(
-                clips,
+                body.clips,
                 [0.0, lower + LABEL_GAP, left, section_h],
                 &b.stake,
                 GRAY_10,
                 prose,
             );
             if !b.outcome.is_empty() {
-                fit(draws, [right, top, side, LABEL_H], "STAV", LABEL, ACCENT);
+                fit(
+                    body.draws,
+                    [right, top, side, LABEL_H],
+                    "STAV",
+                    LABEL,
+                    ACCENT,
+                );
                 summary(
-                    clips,
+                    body.clips,
                     [
                         right,
                         top + LABEL_GAP,
@@ -688,14 +679,14 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
             }
             if !b.metrics.is_empty() {
                 fit(
-                    draws,
+                    body.draws,
                     [right, lower, side, LABEL_H],
                     "UKAZATELE",
                     LABEL,
                     ACCENT,
                 );
                 summary(
-                    clips,
+                    body.clips,
                     [right, lower + LABEL_GAP, side, section_h],
                     &b.metrics.join(" · "),
                     GRAY_10,
@@ -705,28 +696,28 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
         } else if available >= MIN_SECTION {
             // Too short for four sections, so the terms and the stake share one row.
             fit(
-                draws,
+                body.draws,
                 [0.0, top, side, LABEL_H],
                 "PODMÍNKY SÁZKY",
                 LABEL,
                 ACCENT,
             );
             summary(
-                clips,
+                body.clips,
                 [0.0, top + LABEL_GAP, side, available - LABEL_GAP],
                 &b.subject,
                 GRAY_10,
                 prose,
             );
             fit(
-                draws,
+                body.draws,
                 [right, top, side, LABEL_H],
                 "O CO SE HRAJE",
                 LABEL,
                 ACCENT,
             );
             summary(
-                clips,
+                body.clips,
                 [right, top + LABEL_GAP, side, available - LABEL_GAP],
                 &b.stake,
                 GRAY_10,
@@ -736,17 +727,44 @@ fn overview(draws: &mut Vec<Draw>, clips: &mut Vec<Node>, b: &Bet, w: f32, h: f3
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn render(delta_ms: u32) {
-    let size = widget_size();
-    let w = size.width as f32;
-    let h = size.height as f32;
-    let pad = if w >= 800.0 { 20.0 } else { 12.0 };
-    let body_h = h - pad * 2.0 - 68.0;
-    let cw = w - pad * 2.0;
-    let now = SystemTime::now().unix_secs;
-    let period = rotation_ms();
-    let result = STATE.with_borrow_mut(|s| {
+#[widget]
+impl Widget for KicomTracker {
+    fn init(me: &Building<Self>) -> Self {
+        kv::delete(UNREAD_CACHE);
+        let mut state = State::default();
+        if let Some(body) = kv::get(CACHE).filter(|b| b.len() <= 512_000)
+            && let Some(bets) = parse_snapshot(&body)
+        {
+            state.bets = bets;
+            state.loaded = true;
+        }
+        let poll = Poll::register(
+            me,
+            Self::build_request,
+            Self::on_reply,
+            PollConfig {
+                interval_ms: Some(interval()),
+                ..Default::default()
+            },
+        );
+        Self {
+            state,
+            poll,
+            button_skins: [None, None],
+            portraits: PortraitCache::new(Notify::new(me, Self::on_portrait)),
+        }
+    }
+
+    fn render(&mut self, delta_ms: u32) {
+        let size = widget_size();
+        let w = size.width as f32;
+        let h = size.height as f32;
+        let pad = if w >= 800.0 { 20.0 } else { 12.0 };
+        let body_h = h - pad * 2.0 - 68.0;
+        let cw = w - pad * 2.0;
+        let now = SystemTime::now().unix_secs;
+        let period = rotation_ms();
+        let s = &mut self.state;
         let ids: Vec<String> = s
             .bets
             .iter()
@@ -764,9 +782,7 @@ pub extern "C" fn render(delta_ms: u32) {
             s.rotation.reset();
         }
         let touched = std::mem::take(&mut s.touched);
-        if s.rotation
-            .tick(delta_ms, period, ids.len() > 1 && !touched)
-        {
+        if s.rotation.tick(delta_ms, period, ids.len() > 1 && !touched) {
             index = navigate(index, ids.len(), true);
             s.selected = ids.get(index).cloned();
         }
@@ -783,12 +799,25 @@ pub extern "C" fn render(delta_ms: u32) {
             format!("{:02} / {:02}", index + 1, ids.len())
         };
         if let Some(b) = bet {
-            overview(&mut draws, &mut clips, b, cw, body_h, wide);
+            self.portraits.with_mut(|portraits| {
+                let mut body = Body {
+                    draws: &mut draws,
+                    clips: &mut clips,
+                    portraits,
+                };
+                overview(&mut body, b, cw, body_h, wide);
+            });
             let status = format!("{} · Termín {}", label(b, now), display_date(&b.deadline));
             if wide {
-                draws.push(Draw::autofit_text(cw - STATUS_W, 0.0, STATUS_W, 44.0, &status,
+                draws.push(Draw::autofit_text(
+                    cw - STATUS_W,
+                    0.0,
+                    STATUS_W,
+                    44.0,
+                    &status,
                     style!(size: 28, color: MUTED, max_width: STATUS_W as u32, line_height: 1.2,
-                        align: TextAlign::Right, valign: VerticalAlign::Center)));
+                        align: TextAlign::Right, valign: VerticalAlign::Center),
+                ));
             } else {
                 fit(&mut draws, [0.0, 34.0, cw, 24.0], &status, 20, MUTED);
             }
@@ -817,9 +846,25 @@ pub extern "C" fn render(delta_ms: u32) {
         } else {
             "KICOM TRACKER data by AOX.cz"
         };
-        let footer = vec![Draw::autofit_text(0.0, 28.0, center_w, 22.0, credit, style!(size: 18, color: MUTED, max_width: center_w as u32, align: TextAlign::Center)),
-        Draw::autofit_text(0.0, 4.0, center_w, 20.0, &count, style!(size: 17, color: GRAY_10, max_width: center_w as u32, align: TextAlign::Center))];
-        render_ui(
+        let footer = vec![
+            Draw::autofit_text(
+                0.0,
+                28.0,
+                center_w,
+                22.0,
+                credit,
+                style!(size: 18, color: MUTED, max_width: center_w as u32, align: TextAlign::Center),
+            ),
+            Draw::autofit_text(
+                0.0,
+                4.0,
+                center_w,
+                20.0,
+                &count,
+                style!(size: 17, color: GRAY_10, max_width: center_w as u32, align: TextAlign::Center),
+            ),
+        ];
+        let result = render_ui(
             size.width,
             size.height,
             col(
@@ -827,37 +872,26 @@ pub extern "C" fn render(delta_ms: u32) {
                 [
                     col(
                         props!(width: cw, height: body_h),
-                        std::iter::once(canvas(props!(width: cw, height: body_h), draws)).chain(clips),
+                        std::iter::once(canvas(props!(width: cw, height: body_h), draws))
+                            .chain(clips),
                     ),
                     row(
                         props!(gap: 8.0),
                         [
                             control(
+                                &mut self.button_skins,
                                 "prev",
                                 if cw < 500.0 { "Zpět" } else { "Předchozí" },
                                 bw,
                                 false,
                             ),
                             canvas(props!(width: center_w, height: 56.0), footer),
-                            control("next", "Další", bw, true),
+                            control(&mut self.button_skins, "next", "Další", bw, true),
                         ],
                     ),
                 ],
             ),
-        )
-    });
-    STATE.with_borrow_mut(|s| {
-        let ids: Vec<String> = s
-            .bets
-            .iter()
-            .filter(|b| visible(&b.status, b.closed, now, retention()))
-            .map(|b| b.id.clone())
-            .collect();
-        let index = s
-            .selected
-            .as_ref()
-            .and_then(|id| ids.iter().position(|v| v == id))
-            .unwrap_or(0);
+        );
         for (key, forward) in [("prev", false), ("next", true)] {
             if result.clicks.contains_key(key) {
                 s.selected = ids.get(navigate(index, ids.len(), forward)).cloned();
@@ -865,6 +899,21 @@ pub extern "C" fn render(delta_ms: u32) {
                 request_frame();
             }
         }
-    });
-    request_frame_after(1_000);
+        request_frame_after(1_000);
+    }
+
+    fn on_touch(&mut self) {
+        self.state.touched = true;
+        request_frame();
+    }
+
+    fn on_params_update(&mut self) {
+        self.poll.set_interval(interval());
+        self.poll.invalidate();
+        request_frame();
+    }
+
+    fn on_system_update(&mut self) {
+        request_frame();
+    }
 }

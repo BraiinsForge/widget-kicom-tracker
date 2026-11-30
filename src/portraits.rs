@@ -1,33 +1,44 @@
 //! Small, asynchronous, URL-keyed portrait cache. Call `get` only in render scope.
 use bmc_wasm_sdk::*;
-use std::cell::RefCell;
 
 struct Entry {
     url: String,
     tag: String,
     bitmap: Option<BitmapId>,
-    request: Option<FetchRequestId>,
+    request: Option<Fetch>,
     body: Option<Vec<u8>>,
     job: Option<ImageJobId>,
     retry_at: i64,
 }
 
-thread_local! {
-    static IMAGES: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+pub struct PortraitCache {
+    me: PartHandle<PortraitCache>,
+    entries: Vec<Entry>,
+    on_change: Notify<()>,
 }
 
-pub fn get(path: &str) -> Option<BitmapId> {
-    let url = crate::model::avatar_url(path)?;
-    IMAGES.with_borrow_mut(|entries| {
-        let index = if let Some(i) = entries.iter().position(|e| e.url == url) {
+pub type Portraits = Part<PortraitCache>;
+
+impl PortraitCache {
+    pub fn new(on_change: Notify<()>) -> Portraits {
+        Part::new_cyclic(|me| Self {
+            me: me.handle(),
+            entries: Vec::new(),
+            on_change,
+        })
+    }
+
+    pub fn get(&mut self, path: &str) -> Option<BitmapId> {
+        let url = crate::model::avatar_url(path)?;
+        let index = if let Some(i) = self.entries.iter().position(|e| e.url == url) {
             i
         } else {
             // Bound decoded GPU/host memory, even if the upstream catalog grows.
-            if entries.len() >= 32 {
+            if self.entries.len() >= 32 {
                 return None;
             }
             let tag = cache_tag(&url);
-            entries.push(Entry {
+            self.entries.push(Entry {
                 bitmap: register_bitmap_from_cache(&tag),
                 tag,
                 url,
@@ -36,10 +47,10 @@ pub fn get(path: &str) -> Option<BitmapId> {
                 job: None,
                 retry_at: 0,
             });
-            entries.len() - 1
+            self.entries.len() - 1
         };
-        decode_next(entries);
-        let entry = &mut entries[index];
+        self.decode_next();
+        let entry = &mut self.entries[index];
         let now = SystemTime::now().unix_secs;
         if entry.bitmap.is_none()
             && entry.request.is_none()
@@ -50,60 +61,67 @@ pub fn get(path: &str) -> Option<BitmapId> {
             entry.retry_at = now + 300;
             entry.request = FetchRequest::get(&entry.url)
                 .timeout(std::time::Duration::from_secs(15))
-                .send(on_photo);
+                .send_on(&self.me, Self::on_photo)
+                .ok();
         }
         entry.bitmap
-    })
-}
+    }
 
-fn on_photo(response: &FetchResponse) {
-    IMAGES.with_borrow_mut(|entries| {
-        let Some(entry) = entries
-            .iter_mut()
-            .find(|e| e.request == Some(response.request_id))
-        else {
+    fn on_photo(&mut self, response: &FetchResponse) {
+        let Some(entry) = self.entries.iter_mut().find(|e| {
+            e.request
+                .as_ref()
+                .is_some_and(|fetch| fetch.id() == response.request_id)
+        }) else {
             return;
         };
         entry.request = None;
         if response.ok() && !response.body().is_empty() && response.body().len() <= 512_000 {
             entry.body = Some(response.body().to_vec());
         }
-        decode_next(entries);
-    });
-    request_frame();
-}
+        self.decode_next();
+        self.on_change.send(());
+    }
 
-/// Start the oldest waiting decode unless one is already running.
-/// The host decodes one image per widget at a time and refuses the rest,
-/// so a refused body stays queued for the next frame.
-fn decode_next(entries: &mut [Entry]) {
-    for entry in entries.iter_mut() {
-        if entry.job.is_some_and(|job| !image_decode_is_pending(job)) {
-            entry.job = None;
+    /// Start the oldest waiting decode unless one is already running.
+    /// The host decodes one image per widget at a time and refuses the rest,
+    /// so a refused body stays queued for the next frame.
+    fn decode_next(&mut self) {
+        if self.entries.iter().any(|e| e.job.is_some()) {
+            return;
+        }
+        let Some(entry) = self.entries.iter_mut().find(|e| e.body.is_some()) else {
+            return;
+        };
+        let body = entry
+            .body
+            .as_deref()
+            .expect("BUG: the entry was found by its body");
+        // Host performs the JPEG decode and square crop off the render thread.
+        entry.job = set_bitmap_fit_on(
+            &self.me,
+            &entry.tag,
+            body,
+            Fit::Cover { w: 128, h: 128 },
+            entry.url.as_bytes(),
+            Self::on_decoded,
+        )
+        .ok();
+        if entry.job.is_some() {
+            entry.body = None;
         }
     }
-    if entries.iter().any(|e| e.job.is_some()) {
-        return;
-    }
-    let Some(entry) = entries.iter_mut().find(|e| e.body.is_some()) else {
-        return;
-    };
-    let body = entry
-        .body
-        .as_deref()
-        .expect("BUG: the entry was found by its body");
-    // Host performs the JPEG decode and square crop off the render thread.
-    entry.job = set_bitmap_fit(
-        &entry.tag,
-        body,
-        128,
-        128,
-        true,
-        entry.url.as_bytes(),
-        on_decoded,
-    );
-    if entry.job.is_some() {
-        entry.body = None;
+
+    // A decode that ended while the widget slept leaves the entry without a bitmap,
+    // so `get` fetches it again once `retry_at` passes.
+    fn on_decoded(&mut self, job: ImageJobId, outcome: DecodeOutcome) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.job == Some(job)) {
+            entry.job = None;
+            if let DecodeOutcome::Ready(bitmap) = outcome {
+                entry.bitmap = Some(bitmap);
+            }
+        }
+        self.on_change.send(());
     }
 }
 
@@ -115,16 +133,6 @@ fn cache_tag(url: &str) -> String {
         .next()
         .expect("BUG: rsplit yields at least one piece");
     format!("kicom.portrait.{file}")
-}
-
-fn on_decoded(job: ImageJobId, bitmap: Option<BitmapId>) {
-    IMAGES.with_borrow_mut(|entries| {
-        if let Some(entry) = entries.iter_mut().find(|e| e.job == Some(job)) {
-            entry.job = None;
-            entry.bitmap = bitmap;
-        }
-    });
-    request_frame();
 }
 
 #[cfg(test)]
