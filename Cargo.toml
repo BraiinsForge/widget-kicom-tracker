@@ -8,7 +8,7 @@ license = "GPL-3.0-or-later"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-bmc-wasm-sdk = { git = "https://github.com/BraiinsForge/bmc-main", branch = "bmcpkgs/stable-26.10" }
+bmc-wasm-sdk = { git = "https://github.com/BraiinsForge/bmc-main", branch = "bmcpkgs/stable-26.11" }
 
 [profile.release]
 opt-level = "z"

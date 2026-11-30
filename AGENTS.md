@@ -1,7 +1,7 @@
 # Deck widget workflow
 
 - The repository is the one widget: a Rust cdylib with `manifest.json` at the root.
-- The SDK is a Git dependency on bmc-main's `bmcpkgs/stable-26.10` branch. The flake input must
+- The SDK is a Git dependency on bmc-main's `bmcpkgs/stable-26.11` branch. The flake input must
   point at the same revision as `Cargo.lock`; `scripts/package.py` refuses to package otherwise.
 - Build with `nix build` or `./scripts/build.sh`; check with `nix flake check` or `./scripts/check.sh`.
 - `scripts/package.py` is the one packaging path for both. It follows upstream's

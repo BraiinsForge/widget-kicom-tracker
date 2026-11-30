@@ -51,8 +51,8 @@ Rotation and data:
 
 ## Build
 
-The widget builds against the [Deck widget SDK](https://github.com/BraiinsForge/bmc-main) of the 26.10
-release (`bmcpkgs/stable-26.10`, at the revision `Cargo.lock` records).
+The widget builds against the [Deck widget SDK](https://github.com/BraiinsForge/bmc-main) of the 26.11
+release (`bmcpkgs/stable-26.11`, at the revision `Cargo.lock` records).
 
 With Nix:
 

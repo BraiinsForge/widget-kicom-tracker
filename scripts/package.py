@@ -61,12 +61,12 @@ def write_nar(out, root):
     nar_node(out, root)
 
 
-def sdk_version(upstream):
+def protocol_version(upstream):
     source = (upstream / "bmc-wasm-runtime/protocol/src/version.rs").read_text()
-    found = re.findall(r"^pub const SDK_VERSION: \(u16, u16, u16\) = \((\d+), (\d+), (\d+)\);$",
+    found = re.findall(r"^pub const PROTOCOL_VERSION: \(u16, u16, u16\) = \((\d+), (\d+), (\d+)\);$",
                        source, re.MULTILINE)
     if len(found) != 1:
-        raise SystemExit("Expected exactly one SDK_VERSION declaration in the pinned SDK")
+        raise SystemExit("Expected exactly one PROTOCOL_VERSION declaration in the pinned SDK")
     return found[0]
 
 
@@ -101,7 +101,7 @@ def main():
         raise SystemExit("Widget display name must end with ' v' and its release version")
     if args.wasm.read_bytes()[:8] != b"\x00asm\x01\x00\x00\x00":
         raise SystemExit(f"{args.wasm} is not a WebAssembly module")
-    sdk = sdk_version(args.upstream)
+    protocol = protocol_version(args.upstream)
     # The launcher, schema and extractor come from --upstream, the wasm from Cargo.lock's SDK.
     if sdk_revision() != args.upstream_revision:
         raise SystemExit(f"Cargo.lock's bmc-wasm-sdk is at {sdk_revision()}, "
@@ -120,9 +120,12 @@ def main():
         for directory in ("assets", "lib/assets"):
             if (ROOT / directory).exists():
                 shutil.copytree(ROOT / directory, widget / directory, dirs_exist_ok=True)
-        template = (args.upstream / "nix/wasm-widget-wrapper.sh").read_text()
+        template = (args.upstream / "bmc-upgrade/assets/wasm-widget-wrapper.sh").read_text()
         launcher = widget / "bin" / name
-        launcher.write_text(template.replace("@sdkMajor@", sdk[0]).replace("@name@", name))
+        script = template.replace("@protocolMajor@", protocol[0]).replace("@name@", name)
+        if placeholders := re.findall(r"@\w+@", script):
+            raise SystemExit(f"The launcher template has placeholders this script does not fill: {placeholders}")
+        launcher.write_text(script)
         for path in package.rglob("*"):
             path.chmod(0o755 if path.is_dir() or path == launcher else 0o644)
             # A checkout without LFS content would otherwise ship the pointer text in place of the file.
@@ -140,7 +143,7 @@ def main():
         "package": f"widget-{maintainer}_{name}",
         "version": manifest["version"],
         "upstream_revision": args.upstream_revision,
-        "sdk_version": ".".join(sdk),
+        "protocol_version": ".".join(protocol),
         "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "cargo_lock_sha256": hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest(),
         "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),

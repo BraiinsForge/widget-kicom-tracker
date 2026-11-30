@@ -9,6 +9,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -65,17 +74,17 @@ dependencies = [
 [[package]]
 name = "bmc-led"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 
 [[package]]
 name = "bmc-render-macros"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
- "bmc-render-skin",
+ "bmc-shared-utils",
  "bmc-svg-compiler",
+ "bmc-ui",
  "bmc-wasm-assets",
- "bmc-wasm-protocol",
  "gltf",
  "image",
  "proc-macro2",
@@ -87,17 +96,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "bmc-render-skin"
-version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
-dependencies = [
- "bmc-wasm-protocol",
-]
-
-[[package]]
 name = "bmc-shared-time"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -105,13 +106,13 @@ dependencies = [
  "serde_with",
  "strum",
  "strum_macros",
- "thiserror",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "bmc-shared-utils"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
  "formato",
  "serde",
@@ -120,46 +121,61 @@ dependencies = [
 [[package]]
 name = "bmc-svg-compiler"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
  "usvg",
 ]
 
 [[package]]
+name = "bmc-ui"
+version = "0.1.0"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
+dependencies = [
+ "hex",
+ "palette",
+ "ufmt",
+]
+
+[[package]]
 name = "bmc-wasm-assets"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
+ "bmc-ui",
  "bmc-wasm-protocol",
  "sha2",
- "thiserror",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "bmc-wasm-protocol"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
  "bmc-shared-time",
  "bmc-shared-utils",
+ "bmc-ui",
  "chrono",
  "chrono-tz",
- "hex",
- "palette",
+ "roxmltree",
+ "rrule",
+ "serde_json",
 ]
 
 [[package]]
 name = "bmc-wasm-sdk"
-version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+version = "0.2.0"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
  "bmc-led",
  "bmc-render-macros",
- "bmc-render-skin",
  "bmc-shared-utils",
+ "bmc-ui",
  "bmc-wasm-protocol",
  "bmc-wasm-sdk-macros",
+ "bmc-wasm-test-abi",
  "percent-encoding",
+ "tracing",
  "ufmt",
  "unit-prefix",
 ]
@@ -167,13 +183,19 @@ dependencies = [
 [[package]]
 name = "bmc-wasm-sdk-macros"
 version = "0.1.0"
-source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.10#0778c1fa0ec465473150d04ac9513e6feae0498a"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 dependencies = [
  "bmc-shared-time",
+ "bmc-wasm-test-abi",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "bmc-wasm-test-abi"
+version = "0.1.0"
+source = "git+https://github.com/BraiinsForge/bmc-main?branch=bmcpkgs%2Fstable-26.11#d9f37c543b3ac5a8e6735698519afca73e2162b5"
 
 [[package]]
 name = "bumpalo"
@@ -222,6 +244,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cfg_aliases"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -250,6 +278,15 @@ name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "core-foundation-sys"
@@ -464,6 +501,19 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "getrandom"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+dependencies = [
+ "cfg-if",
+ "js-sys",
+ "libc",
+ "r-efi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -731,6 +781,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -860,10 +922,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "r-efi"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-automata"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41d60ef07df457506a0a1a2073112eb4aae5733dbd2813c3da77d1b0fd441158"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-syntax"
+version = "0.8.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
 name = "roxmltree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
+
+[[package]]
+name = "rrule"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "720acfb4980b9d8a6a430f6d7a11933e701ebbeba5eee39cc9d8c5f932aaff74"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "log",
+ "regex",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "rustversion"
@@ -934,11 +1044,11 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "0.6.9"
+version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
- "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -1104,7 +1214,16 @@ version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
 dependencies = [
- "thiserror-impl",
+ "thiserror-impl 1.0.69",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+dependencies = [
+ "thiserror-impl 2.0.21",
 ]
 
 [[package]]
@@ -1116,6 +1235,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1151,44 +1281,58 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "toml"
-version = "0.8.23"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc1beb996b9d83529a9e75c17a1686767d148d70663143c7854d8b4a09ced362"
-dependencies = [
- "serde",
- "serde_spanned",
- "toml_datetime",
- "toml_edit",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "0.6.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22cddaf88f4fbc13c51aebbf5f8eceb5c7c5a9da2ac40a13519eb5b0a0e8f11c"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "toml_edit"
-version = "0.22.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41fe8c660ae4257887cf66394862d21dbca4a6ddd26f04a3560410406a2f819a"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
- "serde",
+ "serde_core",
  "serde_spanned",
  "toml_datetime",
- "toml_write",
+ "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
 [[package]]
-name = "toml_write"
-version = "0.1.2"
+name = "toml_datetime"
+version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+dependencies = [
+ "winnow",
+]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
+name = "tracing"
+version = "0.1.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+dependencies = [
+ "pin-project-lite",
+ "tracing-core",
+]
+
+[[package]]
+name = "tracing-core"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 
 [[package]]
 name = "ttf-parser"
@@ -1201,9 +1345,9 @@ dependencies = [
 
 [[package]]
 name = "typed-path"
-version = "0.12.4"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54ec2755506471f54baf5e4bb5499d8e510cc1caf271270e778a736bd2d7336c"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
 
 [[package]]
 name = "typenum"
@@ -1435,13 +1579,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "winnow"
-version = "0.7.15"
+name = "windows-sys"
+version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
+checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "memchr",
+ "windows-link",
 ]
+
+[[package]]
+name = "winnow"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "xmlwriter"
@@ -1470,16 +1620,42 @@ dependencies = [
 ]
 
 [[package]]
-name = "zip"
-version = "8.6.0"
+name = "zeroize"
+version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "zip"
+version = "9.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07db37dec4a7c468df4723fba4cadb4822d1d0f10dbea367100b6a6881b2a9c9"
+dependencies = [
+ "constant_time_eq",
  "crc32fast",
  "flate2",
+ "getrandom",
  "indexmap",
+ "libc",
  "memchr",
+ "nix",
  "typed-path",
+ "windows-sys",
+ "zeroize",
  "zopfli",
 ]
 

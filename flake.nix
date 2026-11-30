@@ -3,7 +3,7 @@
 
   # The manifest schema, the launcher template, the extractor and the capture tool
   # come from this pin, which must match Cargo.lock's SDK revision.
-  inputs.bmc-main.url = "git+https://github.com/BraiinsForge/bmc-main?ref=bmcpkgs/stable-26.10&shallow=1";
+  inputs.bmc-main.url = "git+https://github.com/BraiinsForge/bmc-main?ref=bmcpkgs/stable-26.11&shallow=1";
 
   outputs = { self, bmc-main }:
     let

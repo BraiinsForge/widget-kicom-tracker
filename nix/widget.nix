@@ -39,7 +39,7 @@ let
       cargoDeps = rustPlatform.importCargoLock {
         lockFile = ../Cargo.lock;
         # One hash covers every crate Cargo.lock takes from the same bmc-main revision.
-        outputHashes."bmc-wasm-sdk-0.1.0" = "sha256-oR3SLPIkv9JMnQzlyHof4CfLMwnBhqnKxvbVK9Ryax8=";
+        outputHashes."bmc-wasm-sdk-0.2.0" = "sha256-eBI8tZGsXpv2jLD7ihcKHckq2xzF9nD+rU9LaCcVg+M=";
       };
       nativeBuildInputs = [ rustPlatform.cargoSetupHook toolchain ] ++ nativeBuildInputs;
     };
