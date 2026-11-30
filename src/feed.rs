@@ -22,6 +22,10 @@ pub(crate) struct Bet {
     pub(crate) closed: Option<i64>,
 }
 
+// Reading one bet costs about 1.2 % of a callback's fuel, so a longer feed
+// would end the widget with a trap; 48 bets keep it under 60 %.
+const MAX_BETS: usize = 48;
+
 pub(crate) fn date(value: &str) -> Option<i64> {
     parse_datetime(value).or_else(|| parse_datetime(&format!("{value}T00:00:00Z")))
 }
@@ -34,7 +38,7 @@ pub(crate) fn parse(body: &[u8]) -> Option<(Vec<Bet>, String)> {
     let generated = doc.str("/data/generated_at")?;
     date(&generated)?;
     let count = doc.len("/data/wagers")?;
-    if doc.kind("/data/wagers") != Some(JsonKind::Array) || count > 256 || count == 0 {
+    if doc.kind("/data/wagers") != Some(JsonKind::Array) || count > MAX_BETS || count == 0 {
         return None;
     }
     // Validate all required identifiers before changing persistent state.
@@ -179,5 +183,33 @@ mod tests {
         ] {
             assert!(parse(input.as_bytes()).is_none());
         }
+    }
+
+    fn feed_of(count: usize) -> String {
+        let bets: Vec<String> = (0..count)
+            .map(|i| {
+                format!(
+                    r#"{{"id": "bet-{i}", "title": "t", "status": "open", "claim": "c",
+                        "outcome_note": "", "deadline": "2027-12-31"}}"#
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"data": {{"schema_version": 1, "generated_at": "2026-01-01T00:00:00Z",
+                "wagers": [{}]}}}}"#,
+            bets.join(", ")
+        )
+    }
+
+    #[wasm_test]
+    fn a_feed_too_long_to_read_in_one_callback_is_refused() {
+        assert_eq!(
+            parse(feed_of(MAX_BETS).as_bytes()).map(|(bets, _)| bets.len()),
+            Some(MAX_BETS)
+        );
+        assert!(
+            parse(feed_of(MAX_BETS + 1).as_bytes()).is_none(),
+            "reading it would run out of fuel and end the widget"
+        );
     }
 }
