@@ -90,25 +90,24 @@ impl PortraitCache {
         if self.entries.iter().any(|e| e.job.is_some()) {
             return;
         }
-        let Some(entry) = self.entries.iter_mut().find(|e| e.body.is_some()) else {
+        let Some((entry, body)) = self.entries.iter_mut().find_map(|e| {
+            let body = e.body.take()?;
+            Some((e, body))
+        }) else {
             return;
         };
-        let body = entry
-            .body
-            .as_deref()
-            .expect("BUG: the entry was found by its body");
         // Host performs the JPEG decode and square crop off the render thread.
         entry.job = set_bitmap_fit_on(
             &self.me,
             &entry.tag,
-            body,
+            &body,
             Fit::Cover { w: 128, h: 128 },
             entry.url.as_bytes(),
             Self::on_decoded,
         )
         .ok();
-        if entry.job.is_some() {
-            entry.body = None;
+        if entry.job.is_none() {
+            entry.body = Some(body);
         }
     }
 
