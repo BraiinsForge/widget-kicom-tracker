@@ -53,12 +53,11 @@ pub fn navigate(index: usize, count: usize, step: Step) -> usize {
 #[derive(Default)]
 pub struct Rotation {
     pub elapsed_ms: u32,
-    pub paused: bool,
 }
 
 impl Rotation {
     pub fn tick(&mut self, delta: u32, period: u32, enabled: bool) -> bool {
-        if self.paused || !enabled {
+        if !enabled {
             return false;
         }
         self.elapsed_ms = self.elapsed_ms.saturating_add(delta);
@@ -92,9 +91,6 @@ mod rotation_tests {
         let mut timer = Rotation::default();
         assert!(!timer.tick(14_999, 15_000, true));
         assert!(timer.tick(1, 15_000, true));
-        timer.paused = true;
-        assert!(!timer.tick(60_000, 15_000, true));
-        timer.paused = false;
         assert!(!timer.tick(60_000, 15_000, false));
         assert!(!timer.tick(10_000, 15_000, true));
         timer.reset();
