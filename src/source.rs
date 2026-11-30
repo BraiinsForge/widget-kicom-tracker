@@ -5,9 +5,8 @@ use crate::feed::Bet;
 use crate::model::finished;
 
 const FEED: &str = "https://nexus.braiinsforge.com/api/v1/data/kicomtracker/wagers";
+// Saved in the widget cache: a Deck keeps it on flash, while `kv` lasts only until a restart.
 const SNAPSHOT: &str = "kicom.snapshot.v2";
-// A snapshot in the aox.cz feed format, which nothing reads.
-const UNREAD_SNAPSHOT: &str = "kicom.snapshot.v1";
 const MAX_BODY_BYTES: usize = 512_000;
 
 pub enum Update {
@@ -45,8 +44,8 @@ impl FeedSource {
 
     /// The snapshot an earlier run saved, if it still parses.
     pub fn restore() -> Option<Vec<Bet>> {
-        kv::delete(UNREAD_SNAPSHOT);
-        kv::get(SNAPSHOT)
+        cache::read_bytes(SNAPSHOT)
+            .map(|entry| entry.bytes)
             .filter(|body| body.len() <= MAX_BODY_BYTES)
             .and_then(|body| parse_snapshot(&body))
     }
@@ -76,7 +75,7 @@ fn judge(status: u32, body: &[u8]) -> (Update, Verdict) {
         None
     };
     if let Some(bets) = parsed {
-        kv::set(SNAPSHOT, body);
+        cache::put(SNAPSHOT, &[], body);
         (Update::Snapshot(bets), Verdict::Accept)
     } else if answered {
         // A body that does not parse, such as a newer schema, fails the next try too,
@@ -91,23 +90,35 @@ fn parse_snapshot(body: &[u8]) -> Option<Vec<Bet>> {
     let (mut bets, _) = crate::feed::parse(body)?;
     // Persist retention state only after the entire snapshot has been validated.
     for bet in &mut bets {
-        let key = format!("kicom.closed.{}", bet.id);
+        let key = closed_tag(&bet.id);
         if !finished(&bet.status) {
-            kv::delete(&key);
+            cache::evict(&key);
             bet.closed = None;
         } else if bet.closed.is_none() {
             bet.closed = Some(
-                kv::get_string(&key)
-                    .and_then(|s| s.parse::<i64>().ok())
+                cache::read_bytes(&key)
+                    .and_then(|entry| String::from_utf8(entry.bytes).ok()?.parse::<i64>().ok())
                     .unwrap_or_else(|| {
                         let now = SystemTime::now().unix_secs;
-                        kv::set(&key, now.to_string().as_bytes());
+                        cache::put(&key, &[], now.to_string().as_bytes());
                         now
                     }),
             );
         }
     }
     Some(bets)
+}
+
+/// The host refuses a tag with a path separator or `..`, which a bet id may hold.
+fn closed_tag(id: &str) -> String {
+    const PREFIX: &[u8] = b"kicom.closed.";
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut tag = Vec::with_capacity(PREFIX.len() + 2 * id.len());
+    tag.extend_from_slice(PREFIX);
+    for byte in id.bytes() {
+        tag.extend_from_slice(&[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0xf)]]);
+    }
+    String::from_utf8(tag).expect("BUG: hex digits are ASCII")
 }
 
 #[cfg(test)]
@@ -183,9 +194,12 @@ mod tests {
         assert!(FeedSource::restore().is_none());
     }
 
-    #[wasm_test]
+    #[wasm_test(
+        fuel = 200_000_000,
+        reason = "an unoptimised build copies the half-megabyte read byte by byte"
+    )]
     fn a_saved_snapshot_over_the_cap_is_not_restored() {
-        kv::set(SNAPSHOT, oversized().as_bytes());
+        cache::put(SNAPSHOT, &[], oversized().as_bytes());
         assert!(FeedSource::restore().is_none());
     }
 
@@ -193,11 +207,14 @@ mod tests {
     fn a_result_without_a_date_counts_from_when_it_was_first_seen_closed() {
         let resolved = resolved();
         let first = parse_snapshot(resolved.as_bytes()).expect("the fixture parses");
+        let now = SystemTime::now().unix_secs;
+        assert_eq!(closed_at(&first, UNRESOLVED), Some(now));
         assert_eq!(
-            closed_at(&first, UNRESOLVED),
-            Some(SystemTime::now().unix_secs)
+            cache::read_bytes(&closed_tag(UNRESOLVED)).map(|entry| entry.bytes),
+            Some(now.to_string().into_bytes()),
+            "the next start reads the stamp back"
         );
-        kv::set(&format!("kicom.closed.{UNRESOLVED}"), b"100");
+        cache::put(&closed_tag(UNRESOLVED), &[], b"100");
         let later = parse_snapshot(resolved.as_bytes()).expect("the fixture parses");
         assert_eq!(
             closed_at(&later, UNRESOLVED),
@@ -207,8 +224,30 @@ mod tests {
     }
 
     #[wasm_test]
+    fn a_stamp_tag_keeps_its_spelling() {
+        assert_eq!(
+            closed_tag("a/.\u{17d}"),
+            "kicom.closed.612f2ec5bd",
+            "a stamp an earlier run saved must be found under the same tag"
+        );
+    }
+
+    #[wasm_test]
+    fn an_id_that_looks_like_a_path_keeps_its_stamp() {
+        let odd = "../vzorkoin/cena";
+        let resolved = resolved().replace(UNRESOLVED, odd);
+        cache::put(&closed_tag(odd), &[], b"100");
+        let bets = parse_snapshot(resolved.as_bytes()).expect("the fixture parses");
+        assert_eq!(
+            closed_at(&bets, odd),
+            Some(100),
+            "a lost stamp would keep the result on screen past its retention"
+        );
+    }
+
+    #[wasm_test]
     fn a_reopened_bet_forgets_when_it_closed() {
-        kv::set(&format!("kicom.closed.{UNRESOLVED}"), b"100");
+        cache::put(&closed_tag(UNRESOLVED), &[], b"100");
         let open = parse_snapshot(WAGERS.as_bytes()).expect("the fixture parses");
         assert_eq!(closed_at(&open, UNRESOLVED), None);
         let resolved = resolved();
