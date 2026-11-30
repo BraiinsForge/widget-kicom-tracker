@@ -1,3 +1,4 @@
+use bmc_wasm_sdk::types::Availability;
 use bmc_wasm_sdk::*;
 
 use crate::feed::{Bet, Person, date};
@@ -36,9 +37,7 @@ const STATUS_W: f32 = 420.0;
 
 #[derive(Default)]
 struct State {
-    bets: Vec<Bet>,
-    loaded: bool,
-    error: bool,
+    feed: Availability<Vec<Bet>>,
     selected: Option<String>,
     rotation: Rotation,
     touched: bool,
@@ -49,6 +48,10 @@ struct KicomTracker {
     poll: Poll,
     button_skins: [Option<ButtonSkin>; 2],
     portraits: Portraits,
+}
+
+fn bets(feed: &Availability<Vec<Bet>>) -> &[Bet] {
+    feed.as_option().map_or(&[], Vec::as_slice)
 }
 
 fn interval() -> u32 {
@@ -101,12 +104,10 @@ impl KicomTracker {
         let s = &mut self.state;
         let verdict = if let Some(bets) = parsed {
             kv::set(CACHE, response.body());
-            s.bets = bets;
-            s.loaded = true;
-            s.error = false;
+            s.feed = Availability::Available(bets);
             Verdict::Accept
         } else {
-            s.error = true;
+            s.feed.mark_failed();
             if answered {
                 // A body that does not parse, such as a newer schema, fails the next try too,
                 // so it waits the interval rather than `retry_ms`.
@@ -735,8 +736,7 @@ impl Widget for KicomTracker {
         if let Some(body) = kv::get(CACHE).filter(|b| b.len() <= 512_000)
             && let Some(bets) = parse_snapshot(&body)
         {
-            state.bets = bets;
-            state.loaded = true;
+            state.feed = Availability::Available(bets);
         }
         let poll = Poll::register(
             me,
@@ -765,8 +765,7 @@ impl Widget for KicomTracker {
         let now = SystemTime::now().unix_secs;
         let period = rotation_ms();
         let s = &mut self.state;
-        let ids: Vec<String> = s
-            .bets
+        let ids: Vec<String> = bets(&s.feed)
             .iter()
             .filter(|b| visible(&b.status, b.closed, now, retention()))
             .map(|b| b.id.clone())
@@ -789,7 +788,7 @@ impl Widget for KicomTracker {
         let bet = s
             .selected
             .as_ref()
-            .and_then(|id| s.bets.iter().find(|b| &b.id == id));
+            .and_then(|id| bets(&s.feed).iter().find(|b| &b.id == id));
         let wide = cw >= 740.0 && body_h >= 370.0;
         let mut draws = Vec::new();
         let mut clips = Vec::new();
@@ -822,12 +821,10 @@ impl Widget for KicomTracker {
                 fit(&mut draws, [0.0, 34.0, cw, 24.0], &status, 20, MUTED);
             }
         } else {
-            let message = if s.loaded {
-                "Žádné aktuální sázky"
-            } else if s.error {
-                "Zdroj je nedostupný. Zkoušíme znovu…"
-            } else {
-                "Načítání sázek…"
+            let message = match s.feed {
+                Availability::Available(_) => "Žádné aktuální sázky",
+                Availability::Failed => "Zdroj je nedostupný. Zkoušíme znovu…",
+                Availability::Unavailable => "Načítání sázek…",
             };
             fit(
                 &mut draws,
