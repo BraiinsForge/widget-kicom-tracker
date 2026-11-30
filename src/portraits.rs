@@ -8,7 +8,7 @@ struct Entry {
     request: Option<Fetch>,
     body: Option<Vec<u8>>,
     job: Option<ImageJobId>,
-    retry_at: i64,
+    retry_at: Option<i64>,
 }
 
 pub struct PortraitCache {
@@ -45,7 +45,7 @@ impl PortraitCache {
                 request: None,
                 body: None,
                 job: None,
-                retry_at: 0,
+                retry_at: None,
             });
             self.entries.len() - 1
         };
@@ -56,9 +56,9 @@ impl PortraitCache {
             && entry.request.is_none()
             && entry.body.is_none()
             && entry.job.is_none()
-            && now >= entry.retry_at
+            && entry.retry_at.is_none_or(|at| now >= at)
         {
-            entry.retry_at = now + 300;
+            entry.retry_at = Some(now + 300);
             entry.request = FetchRequest::get(&entry.url)
                 .timeout(std::time::Duration::from_secs(15))
                 .send_on(&self.me, Self::on_photo)
