@@ -174,31 +174,46 @@ fn line(clips: &mut Vec<Node>, rect: [f32; 4], value: &str, min: u16, size: u16,
     );
 }
 
+/// The two buttons' looks, which index `KicomTracker::button_skins`.
+#[derive(Clone, Copy)]
+enum Emphasis {
+    Secondary,
+    Primary,
+}
+
+impl Emphasis {
+    fn ink(self) -> Color {
+        match self {
+            Emphasis::Primary => INK,
+            Emphasis::Secondary => GRAY_10,
+        }
+    }
+}
+
 // SDK nine-patch skins preserve corner radii when buttons stretch to any width.
 // Registration occurs in render scope, once per style; the host switches pressed assets.
-fn button_skin(skins: &mut [Option<ButtonSkin>; 2], primary: bool) -> Option<ButtonSkin> {
-    let index = usize::from(primary);
+fn button_skin(skins: &mut [Option<ButtonSkin>; 2], emphasis: Emphasis) -> Option<ButtonSkin> {
+    let index = emphasis as usize;
     if let Some(skin) = skins[index] {
         return Some(skin);
     }
-    let (normal_bytes, pressed_bytes): (&[u8], &[u8]) = if primary {
-        (
+    let (normal_bytes, pressed_bytes): (&[u8], &[u8]) = match emphasis {
+        Emphasis::Primary => (
             include_bytes!("../assets/button-mint.png"),
             include_bytes!("../assets/button-mint-pressed.png"),
-        )
-    } else {
-        (
+        ),
+        Emphasis::Secondary => (
             include_bytes!("../assets/button-dark.png"),
             include_bytes!("../assets/button-dark-pressed.png"),
-        )
+        ),
     };
     let normal = register_bitmap(&format!("kicom.button.{index}.normal"), normal_bytes)?;
     let pressed = register_bitmap(&format!("kicom.button.{index}.pressed"), pressed_bytes)?;
     let skin = ButtonSkin {
         normal: NinePatch::from_id(normal, 12, 12, 12, 12),
         pressed: Some(NinePatch::from_id(pressed, 12, 12, 12, 12)),
-        text_color: if primary { INK } else { GRAY_10 },
-        pressed_text_color: if primary { INK } else { GRAY_10 },
+        text_color: emphasis.ink(),
+        pressed_text_color: emphasis.ink(),
         opaque: false,
     };
     skins[index] = Some(skin);
@@ -210,7 +225,7 @@ fn control(
     key: &str,
     title: &str,
     width: f32,
-    primary: bool,
+    emphasis: Emphasis,
 ) -> Node {
     // The pinned SDK left-aligns text-only button labels. Keep its button and
     // pressed skins, but put a passive, explicitly centered label over it.
@@ -223,15 +238,14 @@ fn control(
     let button = make_button(
         key.to_owned(),
         String::new(),
-        if primary {
-            ButtonStyle::Primary
-        } else {
-            ButtonStyle::Secondary
+        match emphasis {
+            Emphasis::Primary => ButtonStyle::Primary,
+            Emphasis::Secondary => ButtonStyle::Secondary,
         },
         size,
         None,
         false,
-        button_skin(skins, primary),
+        button_skin(skins, emphasis),
     )
     .stretch();
     let label = canvas(
@@ -242,7 +256,7 @@ fn control(
             width - 20.0,
             height,
             title,
-            style!(size: 20, color: if primary { INK } else { GRAY_10 },
+            style!(size: 20, color: emphasis.ink(),
                 max_width: (width - 20.0) as u32,
                 align: TextAlign::Center, valign: VerticalAlign::Center),
         )],
@@ -792,10 +806,16 @@ impl Widget for KicomTracker {
                                 "prev",
                                 if cw < 500.0 { "Zpět" } else { "Předchozí" },
                                 bw,
-                                false,
+                                Emphasis::Secondary,
                             ),
                             canvas(props!(width: center_w, height: 56.0), footer),
-                            control(&mut self.button_skins, "next", "Další", bw, true),
+                            control(
+                                &mut self.button_skins,
+                                "next",
+                                "Další",
+                                bw,
+                                Emphasis::Primary,
+                            ),
                         ],
                     ),
                 ],
