@@ -32,16 +32,21 @@ mod tests {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Step {
+    Previous,
+    Next,
+}
+
 /// Wrap navigation safely, including an empty or shortened feed.
-pub fn navigate(index: usize, count: usize, forward: bool) -> usize {
+pub fn navigate(index: usize, count: usize, step: Step) -> usize {
     if count == 0 {
         return 0;
     }
     let index = index.min(count - 1);
-    if forward {
-        (index + 1) % count
-    } else {
-        (index + count - 1) % count
+    match step {
+        Step::Next => (index + 1) % count,
+        Step::Previous => (index + count - 1) % count,
     }
 }
 
@@ -76,11 +81,11 @@ mod rotation_tests {
     use bmc_wasm_sdk::wasm_test;
     #[wasm_test]
     fn navigation_wraps_and_handles_feed_changes() {
-        assert_eq!(navigate(0, 6, false), 5);
-        assert_eq!(navigate(5, 6, true), 0);
-        assert_eq!(navigate(99, 2, true), 0);
-        assert_eq!(navigate(0, 0, false), 0);
-        assert_eq!(navigate(0, 1, true), 0);
+        assert_eq!(navigate(0, 6, Step::Previous), 5);
+        assert_eq!(navigate(5, 6, Step::Next), 0);
+        assert_eq!(navigate(99, 2, Step::Next), 0);
+        assert_eq!(navigate(0, 0, Step::Previous), 0);
+        assert_eq!(navigate(0, 1, Step::Next), 0);
     }
     #[wasm_test]
     fn rotation_respects_pause_details_and_manual_reset() {
@@ -158,5 +163,137 @@ mod avatar_tests {
         ] {
             assert!(avatar_url(invalid).is_none(), "{invalid} must not resolve");
         }
+    }
+}
+
+/// Which bet shows, and when the next one replaces it.
+#[derive(Default)]
+pub struct Carousel {
+    selected: Option<String>,
+    rotation: Rotation,
+    touched: bool,
+}
+
+impl Carousel {
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// A touch keeps the rotation from moving in the frame that handles it.
+    pub fn touch(&mut self) {
+        self.touched = true;
+    }
+
+    /// Keep the shown bet among `ids`, rotate once `period_ms` has passed, and return its index.
+    pub fn advance(&mut self, ids: &[String], delta_ms: u32, period_ms: u32) -> usize {
+        let mut index = self.index(ids);
+        let current = ids.get(index).cloned();
+        if self.selected != current {
+            self.selected = current;
+            self.rotation.reset();
+        }
+        let touched = std::mem::take(&mut self.touched);
+        if self
+            .rotation
+            .tick(delta_ms, period_ms, ids.len() > 1 && !touched)
+        {
+            index = navigate(index, ids.len(), Step::Next);
+            self.selected = ids.get(index).cloned();
+        }
+        index
+    }
+
+    pub fn step(&mut self, ids: &[String], step: Step) {
+        self.selected = ids.get(navigate(self.index(ids), ids.len(), step)).cloned();
+        self.rotation.reset();
+    }
+
+    fn index(&self, ids: &[String]) -> usize {
+        self.selected
+            .as_ref()
+            .and_then(|id| ids.iter().position(|v| v == id))
+            .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod carousel_tests {
+    use super::*;
+    use bmc_wasm_sdk::wasm_test;
+
+    const PERIOD: u32 = 15_000;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[wasm_test]
+    fn a_refresh_that_reorders_the_bets_keeps_the_shown_one() {
+        let mut carousel = Carousel::default();
+        carousel.advance(&ids(&["a", "b", "c"]), 0, PERIOD);
+        carousel.step(&ids(&["a", "b", "c"]), Step::Next);
+        assert_eq!(carousel.advance(&ids(&["c", "b", "a"]), 0, PERIOD), 1);
+        assert_eq!(
+            carousel.selected(),
+            Some("b"),
+            "a refresh must not jump to another bet"
+        );
+    }
+
+    #[wasm_test]
+    fn a_bet_that_drops_out_gives_way_to_the_first() {
+        let mut carousel = Carousel::default();
+        carousel.advance(&ids(&["a", "b", "c"]), 0, PERIOD);
+        carousel.step(&ids(&["a", "b", "c"]), Step::Next);
+        assert_eq!(carousel.advance(&ids(&["a", "c"]), 0, PERIOD), 0);
+        assert_eq!(carousel.selected(), Some("a"));
+    }
+
+    #[wasm_test]
+    fn rotation_waits_the_period_and_wraps() {
+        let mut carousel = Carousel::default();
+        let bets = ids(&["a", "b"]);
+        assert_eq!(carousel.advance(&bets, PERIOD - 1, PERIOD), 0);
+        assert_eq!(carousel.advance(&bets, 1, PERIOD), 1);
+        assert_eq!(carousel.advance(&bets, PERIOD, PERIOD), 0);
+        assert_eq!(
+            Carousel::default().advance(&ids(&["a"]), PERIOD, PERIOD),
+            0,
+            "a lone bet stays"
+        );
+    }
+
+    #[wasm_test]
+    fn a_touch_keeps_its_frame_from_rotating() {
+        let mut carousel = Carousel::default();
+        let bets = ids(&["a", "b"]);
+        carousel.advance(&bets, PERIOD - 1, PERIOD);
+        carousel.touch();
+        assert_eq!(
+            carousel.advance(&bets, 1, PERIOD),
+            0,
+            "a tap on Previous or Next must not race the rotation"
+        );
+        assert_eq!(
+            carousel.advance(&bets, 1, PERIOD),
+            1,
+            "only that frame is held"
+        );
+    }
+
+    #[wasm_test]
+    fn previous_and_next_wrap_and_restart_the_timer() {
+        let mut carousel = Carousel::default();
+        let bets = ids(&["a", "b", "c"]);
+        carousel.advance(&bets, PERIOD - 1, PERIOD);
+        carousel.step(&bets, Step::Previous);
+        assert_eq!(carousel.selected(), Some("c"));
+        assert_eq!(
+            carousel.advance(&bets, PERIOD - 1, PERIOD),
+            2,
+            "the bet just picked gets a full period"
+        );
+        carousel.step(&bets, Step::Next);
+        assert_eq!(carousel.selected(), Some("a"));
     }
 }

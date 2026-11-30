@@ -2,7 +2,7 @@ use bmc_wasm_sdk::types::Availability;
 use bmc_wasm_sdk::*;
 
 use crate::feed::{Bet, Person, date};
-use crate::model::{Rotation, finished, navigate, visible};
+use crate::model::{Carousel, Step, finished, visible};
 use crate::portraits::{PortraitCache, Portraits};
 
 const FEED: &str = "https://nexus.braiinsforge.com/api/v1/data/kicomtracker/wagers";
@@ -35,16 +35,9 @@ const MIN_SECTION: f32 = LABEL_GAP + MIN_PROSE as f32 * 1.2;
 // The full layout's bet state, at the right end of the title row.
 const STATUS_W: f32 = 420.0;
 
-#[derive(Default)]
-struct State {
-    feed: Availability<Vec<Bet>>,
-    selected: Option<String>,
-    rotation: Rotation,
-    touched: bool,
-}
-
 struct KicomTracker {
-    state: State,
+    feed: Availability<Vec<Bet>>,
+    carousel: Carousel,
     poll: Poll,
     button_skins: [Option<ButtonSkin>; 2],
     portraits: Portraits,
@@ -101,13 +94,12 @@ impl KicomTracker {
         } else {
             None
         };
-        let s = &mut self.state;
         let verdict = if let Some(bets) = parsed {
             kv::set(CACHE, response.body());
-            s.feed = Availability::Available(bets);
+            self.feed = Availability::Available(bets);
             Verdict::Accept
         } else {
-            s.feed.mark_failed();
+            self.feed.mark_failed();
             if answered {
                 // A body that does not parse, such as a newer schema, fails the next try too,
                 // so it waits the interval rather than `retry_ms`.
@@ -732,11 +724,11 @@ fn overview(body: &mut Body<'_>, b: &Bet, w: f32, h: f32, wide: bool) {
 impl Widget for KicomTracker {
     fn init(me: &Building<Self>) -> Self {
         kv::delete(UNREAD_CACHE);
-        let mut state = State::default();
+        let mut feed = Availability::default();
         if let Some(body) = kv::get(CACHE).filter(|b| b.len() <= 512_000)
             && let Some(bets) = parse_snapshot(&body)
         {
-            state.feed = Availability::Available(bets);
+            feed = Availability::Available(bets);
         }
         let poll = Poll::register(
             me,
@@ -748,7 +740,8 @@ impl Widget for KicomTracker {
             },
         );
         Self {
-            state,
+            feed,
+            carousel: Carousel::default(),
             poll,
             button_skins: [None, None],
             portraits: PortraitCache::new(Notify::new(me, Self::on_portrait)),
@@ -764,31 +757,16 @@ impl Widget for KicomTracker {
         let cw = w - pad * 2.0;
         let now = SystemTime::now().unix_secs;
         let period = rotation_ms();
-        let s = &mut self.state;
-        let ids: Vec<String> = bets(&s.feed)
+        let ids: Vec<String> = bets(&self.feed)
             .iter()
             .filter(|b| visible(&b.status, b.closed, now, retention()))
             .map(|b| b.id.clone())
             .collect();
-        let mut index = s
-            .selected
-            .as_ref()
-            .and_then(|id| ids.iter().position(|v| v == id))
-            .unwrap_or(0);
-        let current = ids.get(index).cloned();
-        if s.selected != current {
-            s.selected = current;
-            s.rotation.reset();
-        }
-        let touched = std::mem::take(&mut s.touched);
-        if s.rotation.tick(delta_ms, period, ids.len() > 1 && !touched) {
-            index = navigate(index, ids.len(), true);
-            s.selected = ids.get(index).cloned();
-        }
-        let bet = s
-            .selected
-            .as_ref()
-            .and_then(|id| bets(&s.feed).iter().find(|b| &b.id == id));
+        let index = self.carousel.advance(&ids, delta_ms, period);
+        let bet = self
+            .carousel
+            .selected()
+            .and_then(|id| bets(&self.feed).iter().find(|b| b.id == id));
         let wide = cw >= 740.0 && body_h >= 370.0;
         let mut draws = Vec::new();
         let mut clips = Vec::new();
@@ -821,7 +799,7 @@ impl Widget for KicomTracker {
                 fit(&mut draws, [0.0, 34.0, cw, 24.0], &status, 20, MUTED);
             }
         } else {
-            let message = match s.feed {
+            let message = match self.feed {
                 Availability::Available(_) => "Žádné aktuální sázky",
                 Availability::Failed => "Zdroj je nedostupný. Zkoušíme znovu…",
                 Availability::Unavailable => "Načítání sázek…",
@@ -889,10 +867,9 @@ impl Widget for KicomTracker {
                 ],
             ),
         );
-        for (key, forward) in [("prev", false), ("next", true)] {
+        for (key, step) in [("prev", Step::Previous), ("next", Step::Next)] {
             if result.clicks.contains_key(key) {
-                s.selected = ids.get(navigate(index, ids.len(), forward)).cloned();
-                s.rotation.reset();
+                self.carousel.step(&ids, step);
                 request_frame();
             }
         }
@@ -900,7 +877,7 @@ impl Widget for KicomTracker {
     }
 
     fn on_touch(&mut self) {
-        self.state.touched = true;
+        self.carousel.touch();
         request_frame();
     }
 
