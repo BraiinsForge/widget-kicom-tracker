@@ -117,20 +117,6 @@ fn cache_tag(url: &str) -> String {
     format!("kicom.portrait.{file}")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::cache_tag;
-
-    #[test]
-    fn cache_tag_has_no_path_separator() {
-        let url = crate::model::avatar_url("/api/v1/data/kicomtracker/avatar/Kicom21-jpg.jpg")
-            .expect("a valid avatar path");
-        let tag = cache_tag(&url);
-        assert!(!tag.contains('/'), "the host refuses {tag} as a cache key");
-        assert_eq!(tag, "kicom.portrait.Kicom21-jpg.jpg");
-    }
-}
-
 fn on_decoded(job: ImageJobId, bitmap: Option<BitmapId>) {
     IMAGES.with_borrow_mut(|entries| {
         if let Some(entry) = entries.iter_mut().find(|e| e.job == Some(job)) {
@@ -139,4 +125,19 @@ fn on_decoded(job: ImageJobId, bitmap: Option<BitmapId>) {
         }
     });
     request_frame();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_tag;
+    use bmc_wasm_sdk::wasm_test;
+
+    #[wasm_test]
+    fn cache_tag_has_no_path_separator() {
+        let url = crate::model::avatar_url("/api/v1/data/kicomtracker/avatar/Kicom21-jpg.jpg")
+            .expect("a valid avatar path");
+        let tag = cache_tag(&url);
+        assert!(!tag.contains('/'), "the host refuses {tag} as a cache key");
+        assert_eq!(tag, "kicom.portrait.Kicom21-jpg.jpg");
+    }
 }

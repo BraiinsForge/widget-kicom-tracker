@@ -69,6 +69,12 @@ Without Nix (Git, `rustup`, `python3` with `jsonschema`):
 ./scripts/check.sh   # formatting, Clippy and tests
 ```
 
+The tests are `#[wasm_test]`s: they build for `wasm32` and run under bmc-main's wasm test runner, in the
+interpreter the Deck runs widgets in. `check.sh` takes the runner from `BMC_WASM_TEST_RUNNER`. Build it
+with `nix build .#wasm-test-runner` (it lands in `result/bin/wasm-test`). Built with cargo instead, it
+needs a bmc-main checkout that has its Git LFS files, which cargo's own checkout of the SDK lacks,
+plus `pkg-config` and the Wayland development files.
+
 Updating the SDK:
 
 1. change the branch in `Cargo.toml` and `flake.nix` if needed

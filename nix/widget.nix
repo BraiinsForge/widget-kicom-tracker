@@ -7,9 +7,12 @@
 , python3
 , nix
 , git
+, pkg-config
+, wayland
 , src
 , bmc-main
 , wasm-capture
+, fonts
 }:
 let
   name = "kicom-tracker";
@@ -29,6 +32,22 @@ let
       allowBuiltinFetchGit = true;
     };
     cargoBuildFlags = [ "-p" "bmc-wasm-assets" ];
+    doCheck = false;
+  };
+
+  # Built alone for the same reason; the renderer it links checks bmc-main's fonts at compile time.
+  wasm-test-runner = rustPlatform.buildRustPackage {
+    pname = "bmc-wasm-test-runner";
+    version = bmc-main.shortRev;
+    src = bmc-main;
+    cargoLock = {
+      lockFile = "${bmc-main}/Cargo.lock";
+      allowBuiltinFetchGit = true;
+    };
+    cargoBuildFlags = [ "-p" "bmc-wasm-test-runner" ];
+    nativeBuildInputs = [ pkg-config ];
+    buildInputs = [ wayland ];
+    env.BMC_FONTS_DIR = "${fonts}";
     doCheck = false;
   };
 
@@ -77,15 +96,20 @@ let
   '';
 in
 {
-  inherit nar captures;
+  inherit nar captures wasm-test-runner;
 
   fmt = mkCargo "${name}-fmt" { buildPhase = "cargo fmt -- --check"; };
 
   clippy = mkCargo "${name}-clippy" {
-    buildPhase = "cargo clippy --locked --offline --target wasm32-unknown-unknown -- -D warnings";
+    buildPhase = "cargo clippy --locked --offline --target wasm32-unknown-unknown --lib --tests -- -D warnings";
   };
 
-  tests = mkCargo "${name}-tests" { buildPhase = "cargo test --locked --offline --lib"; };
+  tests = mkCargo "${name}-tests" {
+    buildPhase = ''
+      CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=${wasm-test-runner}/bin/wasm-test \
+        cargo test --locked --offline --lib --target wasm32-unknown-unknown
+    '';
+  };
 
   devShell = mkShell { packages = [ toolchain python git ]; };
 }

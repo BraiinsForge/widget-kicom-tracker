@@ -13,8 +13,9 @@ pub fn visible(status: &str, closed: Option<i64>, now: i64, days: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bmc_wasm_sdk::wasm_test;
 
-    #[test]
+    #[wasm_test]
     fn retention_boundary_and_zero() {
         assert!(visible("won", Some(100), 86_499, 1));
         assert!(!visible("won", Some(100), 86_500, 1));
@@ -22,7 +23,7 @@ mod tests {
         assert!(!visible("won", None, 100, 3));
     }
 
-    #[test]
+    #[wasm_test]
     fn unresolved_and_unknown_statuses_are_not_results() {
         for status in ["open", "pending", "disputed", "new-status"] {
             assert!(visible(status, Some(0), i64::MAX, 0));
@@ -72,7 +73,8 @@ impl Rotation {
 #[cfg(test)]
 mod rotation_tests {
     use super::*;
-    #[test]
+    use bmc_wasm_sdk::wasm_test;
+    #[wasm_test]
     fn navigation_wraps_and_handles_feed_changes() {
         assert_eq!(navigate(0, 6, false), 5);
         assert_eq!(navigate(5, 6, true), 0);
@@ -80,7 +82,7 @@ mod rotation_tests {
         assert_eq!(navigate(0, 0, false), 0);
         assert_eq!(navigate(0, 1, true), 0);
     }
-    #[test]
+    #[wasm_test]
     fn rotation_respects_pause_details_and_manual_reset() {
         let mut timer = Rotation::default();
         assert!(!timer.tick(14_999, 15_000, true));
@@ -123,7 +125,8 @@ pub fn avatar_url(avatar: &str) -> Option<String> {
 #[cfg(test)]
 mod avatar_tests {
     use super::*;
-    #[test]
+    use bmc_wasm_sdk::wasm_test;
+    #[wasm_test]
     fn resolves_paths_against_nexus_and_keeps_full_urls() {
         let url = "https://nexus.braiinsforge.com/api/v1/data/kicomtracker/avatar/Kicom21-jpg.jpg";
         assert_eq!(
@@ -143,7 +146,7 @@ mod avatar_tests {
         }
     }
 
-    #[test]
+    #[wasm_test]
     fn rejects_avatars_without_a_usable_file_name() {
         for invalid in [
             "",

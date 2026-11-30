@@ -109,10 +109,11 @@ pub(crate) fn parse(body: &[u8]) -> Option<(Vec<Bet>, String)> {
 mod tests {
     use super::*;
     use crate::model::{avatar_url, visible};
+    use bmc_wasm_sdk::wasm_test;
 
     const FEED: &str = include_str!("../tests/fixtures/wagers-v1.json");
 
-    #[test]
+    #[wasm_test]
     fn partner_feed_preserves_content_participants_and_retention() {
         let (bets, generated) = parse(FEED.as_bytes()).unwrap();
         assert_eq!(bets.len(), 13);
@@ -139,7 +140,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[wasm_test]
     fn nullable_fields_and_review_remain_supported() {
         let input = FEED
             .replace("\"status\": \"open\"", "\"status\": \"review\"")
@@ -159,7 +160,7 @@ mod tests {
         assert!(draw.metrics.is_empty());
     }
 
-    #[test]
+    #[wasm_test]
     fn incompatible_or_malformed_snapshots_do_not_replace_cache() {
         for input in [
             FEED.replace("\"schema_version\": 1", "\"schema_version\": 2"),

@@ -1,7 +1,7 @@
 {
   description = "Kicom Tracker, a Braiins Deck widget";
 
-  # The manifest schema, the launcher template, the extractor and the capture tool
+  # The manifest schema, the launcher template, the extractor, the test runner and the capture tool
   # come from this pin, which must match Cargo.lock's SDK revision.
   inputs.bmc-main.url = "git+https://github.com/BraiinsForge/bmc-main?ref=bmcpkgs/stable-26.11&shallow=1";
 
@@ -18,12 +18,13 @@
           src = self;
           inherit bmc-main;
           wasm-capture = bmc-main.packages.${system}.wasm-capture;
+          inherit (bmc-main.legacyPackages.${system}) fonts;
         };
     in
     {
       packages = forAllSystems (system: {
         default = (perSystem system).nar;
-        inherit (perSystem system) nar captures;
+        inherit (perSystem system) nar captures wasm-test-runner;
       });
 
       checks = forAllSystems (system: {
