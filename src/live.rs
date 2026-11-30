@@ -2,13 +2,10 @@ use bmc_wasm_sdk::types::Availability;
 use bmc_wasm_sdk::*;
 
 use crate::feed::{Bet, Person, date};
-use crate::model::{Carousel, Step, finished, visible};
+use crate::model::{Carousel, Step, visible};
 use crate::portraits::{PortraitCache, Portraits};
+use crate::source::{FeedSource, Source, Update};
 
-const FEED: &str = "https://nexus.braiinsforge.com/api/v1/data/kicomtracker/wagers";
-const CACHE: &str = "kicom.snapshot.v2";
-// A snapshot in the aox.cz feed format, which nothing reads.
-const UNREAD_CACHE: &str = "kicom.snapshot.v1";
 const ACCENT: Color = Color::from_hex(0x6E_E7_B7);
 const INK: Color = Color::from_hex(0x0B_12_18);
 const PANEL: Color = Color::from_hex(0x15_23_2B);
@@ -38,18 +35,13 @@ const STATUS_W: f32 = 420.0;
 struct KicomTracker {
     feed: Availability<Vec<Bet>>,
     carousel: Carousel,
-    poll: Poll,
+    source: Source,
     button_skins: [Option<ButtonSkin>; 2],
     portraits: Portraits,
 }
 
 fn bets(feed: &Availability<Vec<Bet>>) -> &[Bet] {
     feed.as_option().map_or(&[], Vec::as_slice)
-}
-
-fn interval() -> u32 {
-    let minutes = params::current().get_i32("refresh_minutes").unwrap_or(15);
-    (minutes.clamp(5, 60) as u32) * 60_000
 }
 
 fn retention() -> i32 {
@@ -59,57 +51,15 @@ fn retention() -> i32 {
         .clamp(0, 30)
 }
 
-fn parse_snapshot(body: &[u8]) -> Option<Vec<Bet>> {
-    let (mut bets, _) = crate::feed::parse(body)?;
-    // Persist retention state only after the entire snapshot has been validated.
-    for bet in &mut bets {
-        let key = format!("kicom.closed.{}", bet.id);
-        if !finished(&bet.status) {
-            kv::delete(&key);
-            bet.closed = None;
-        } else if bet.closed.is_none() {
-            bet.closed = Some(
-                kv::get_string(&key)
-                    .and_then(|s| s.parse::<i64>().ok())
-                    .unwrap_or_else(|| {
-                        let now = SystemTime::now().unix_secs;
-                        kv::set(&key, now.to_string().as_bytes());
-                        now
-                    }),
-            );
-        }
-    }
-    Some(bets)
-}
-
 impl KicomTracker {
-    fn build_request(&mut self, _poll: &Poll) -> Option<FetchSpec> {
-        Some(FetchSpec::get(FEED))
-    }
-
-    fn on_reply(&mut self, _poll: &Poll, response: &FetchResponse) -> Verdict {
-        let answered = (200..300).contains(&response.status);
-        let parsed = if answered && response.body().len() <= 512_000 {
-            parse_snapshot(response.body())
-        } else {
-            None
-        };
-        let verdict = if let Some(bets) = parsed {
-            kv::set(CACHE, response.body());
-            self.feed = Availability::Available(bets);
-            Verdict::Accept
-        } else {
-            self.feed.mark_failed();
-            if answered {
-                // A body that does not parse, such as a newer schema, fails the next try too,
-                // so it waits the interval rather than `retry_ms`.
-                Verdict::RetryAfter(interval())
-            } else {
-                Verdict::Accept
+    fn on_feed(&mut self, update: Update) {
+        match update {
+            Update::Snapshot(bets) => self.feed = Availability::Available(bets),
+            Update::Failed => {
+                self.feed.mark_failed();
             }
-        };
+        }
         request_frame();
-        verdict
     }
 
     fn on_portrait(&mut self, (): ()) {
@@ -723,26 +673,10 @@ fn overview(body: &mut Body<'_>, b: &Bet, w: f32, h: f32, wide: bool) {
 #[widget]
 impl Widget for KicomTracker {
     fn init(me: &Building<Self>) -> Self {
-        kv::delete(UNREAD_CACHE);
-        let mut feed = Availability::default();
-        if let Some(body) = kv::get(CACHE).filter(|b| b.len() <= 512_000)
-            && let Some(bets) = parse_snapshot(&body)
-        {
-            feed = Availability::Available(bets);
-        }
-        let poll = Poll::register(
-            me,
-            Self::build_request,
-            Self::on_reply,
-            PollConfig {
-                interval_ms: Some(interval()),
-                ..Default::default()
-            },
-        );
         Self {
-            feed,
+            feed: FeedSource::restore().into(),
             carousel: Carousel::default(),
-            poll,
+            source: FeedSource::new(Notify::new(me, Self::on_feed)),
             button_skins: [None, None],
             portraits: PortraitCache::new(Notify::new(me, Self::on_portrait)),
         }
@@ -882,8 +816,7 @@ impl Widget for KicomTracker {
     }
 
     fn on_params_update(&mut self) {
-        self.poll.set_interval(interval());
-        self.poll.invalidate();
+        self.source.with(FeedSource::retune);
         request_frame();
     }
 
