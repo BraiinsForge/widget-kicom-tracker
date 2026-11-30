@@ -7,7 +7,8 @@ use crate::model::finished;
 const FEED: &str = "https://nexus.braiinsforge.com/api/v1/data/kicomtracker/wagers";
 // Saved in the widget cache: a Deck keeps it on flash, while `kv` lasts only until a restart.
 const SNAPSHOT: &str = "kicom.snapshot.v2";
-const MAX_BODY_BYTES: usize = 512_000;
+// Text costs fuel by the byte; see `feed::MAX_BETS`.
+const MAX_BODY_BYTES: usize = 48_000;
 
 pub enum Update {
     Snapshot(Vec<Bet>),
@@ -124,6 +125,7 @@ fn closed_tag(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feed::{MAX_BETS, MAX_ID_BYTES, MAX_OPPONENTS};
     use bmc_wasm_sdk::wasm_test;
 
     const WAGERS: &str = include_str!("../tests/fixtures/wagers-v1.json");
@@ -144,6 +146,79 @@ mod tests {
             .find(|b| b.id == id)
             .expect("BUG: the fixture lists the bet")
             .closed
+    }
+
+    /// The feed that costs the most to read within both caps: as many bets as are read,
+    /// each under the longest id accepted and finished without a date so it gets stamped,
+    /// with every field present and the rest of the body spent on text:
+    /// ASCII mixed with accented letters, which the UTF-8 check reads slowest,
+    /// in the metric label, which the parse copies twice.
+    fn costliest_feed() -> String {
+        const TEXT: &str = "až";
+        let person = r#"{"name": "x", "position": "ANO", "avatar": "/a/x.jpg"}"#;
+        let people = [person; MAX_OPPONENTS].join(", ");
+        let bet = |i: usize, label: &str| {
+            format!(
+                r#"{{"id": "{i:0>MAX_ID_BYTES$}", "title": "x", "claim": "x", "deadline": "2027-12-31",
+                "status": "won", "outcome_note": "x", "stake": "x", "closed_at": null,
+                "kicom": {{"name": "x", "position": "NE", "avatar": "/a/k.jpg"}},
+                "counterparties": [{people}],
+                "metric": {{"label": "{label}", "value": "x", "detail": "x"}}}}"#
+            )
+        };
+        let feed = |label: &str| {
+            let bets: Vec<String> = (0..MAX_BETS)
+                .map(|i| bet(i, if i == 0 { label } else { "x" }))
+                .collect();
+            format!(
+                r#"{{"data": {{"schema_version": 1, "generated_at": "2026-11-22T09:04:32Z",
+                "wagers": [{}]}}}}"#,
+                bets.join(", ")
+            )
+        };
+        let room = MAX_BODY_BYTES
+            .checked_sub(feed("").len())
+            .expect("BUG: the caps take more bets than the body cap holds");
+        let body = feed(&TEXT.repeat(room / TEXT.len()));
+        assert!(
+            body.len() > MAX_BODY_BYTES - TEXT.len(),
+            "the text fills the body"
+        );
+        body
+    }
+
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn host_fuel_remaining() -> u64;
+    }
+
+    /// What `run` takes from the host's fuel meter.
+    fn fuel_of<T>(run: impl FnOnce() -> T) -> (T, u64) {
+        let before = unsafe { host_fuel_remaining() };
+        let out = run();
+        (out, before - unsafe { host_fuel_remaining() })
+    }
+
+    #[wasm_test(
+        fuel = 200_000_000,
+        reason = "building the feed is not part of what is measured"
+    )]
+    fn the_costliest_feed_accepted_is_read_within_one_callback() {
+        // A Deck gives each callback 25 M fuel (`FUEL_PER_FRAME`).
+        const CALLBACK_FUEL: u64 = 25_000_000;
+        let feed = costliest_feed();
+        let (update, reply) = fuel_of(|| judge(200, feed.as_bytes()));
+        assert!(
+            matches!(update, (Update::Snapshot(bets), Verdict::Accept) if bets.len() == MAX_BETS)
+        );
+        let (restored, start) = fuel_of(FeedSource::restore);
+        assert_eq!(restored.map(|bets| bets.len()), Some(MAX_BETS));
+        assert!(
+            reply.max(start) < CALLBACK_FUEL,
+            "a Deck's optimised build pays no more than this unoptimised one, \
+             so a feed over one callback here could end the widget there: \
+             reply {reply}, start {start}"
+        );
     }
 
     #[wasm_test]
@@ -194,10 +269,7 @@ mod tests {
         assert!(FeedSource::restore().is_none());
     }
 
-    #[wasm_test(
-        fuel = 200_000_000,
-        reason = "an unoptimised build copies the half-megabyte read byte by byte"
-    )]
+    #[wasm_test]
     fn a_saved_snapshot_over_the_cap_is_not_restored() {
         cache::put(SNAPSHOT, &[], oversized().as_bytes());
         assert!(FeedSource::restore().is_none());

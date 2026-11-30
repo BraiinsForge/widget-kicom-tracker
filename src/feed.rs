@@ -22,12 +22,62 @@ pub(crate) struct Bet {
     pub(crate) closed: Option<i64>,
 }
 
-// Reading one bet costs about 1.2 % of a callback's fuel, so a longer feed
-// would end the widget with a trap; 48 bets keep it under 60 %.
-const MAX_BETS: usize = 48;
+// Each bet and each byte of text read costs fuel, and on 26.11
+// a callback that runs out ends the widget for good.
+// With the body cap in `source`, the costliest feed accepted takes under half a callback.
+pub(crate) const MAX_BETS: usize = 48;
+// The widest layout draws four opponents, so reading more only costs fuel.
+pub(crate) const MAX_OPPONENTS: usize = 4;
+// A stamp is saved in a file named after the id in hex, and a file name holds 255 bytes.
+pub(crate) const MAX_ID_BYTES: usize = 100;
 
 pub(crate) fn date(value: &str) -> Option<i64> {
-    parse_datetime(value).or_else(|| parse_datetime(&format!("{value}T00:00:00Z")))
+    parse_datetime(value).or_else(|| parse_datetime(&[value, "T00:00:00Z"].concat()))
+}
+
+/// Reads the fields under one JSON pointer through a single path buffer:
+/// a `format!` per field cost more fuel than the reads themselves.
+struct Fields<'a> {
+    doc: &'a JsonDoc,
+    path: String,
+    prefix: usize,
+}
+
+impl<'a> Fields<'a> {
+    fn at(doc: &'a JsonDoc, prefix: String) -> Self {
+        Self {
+            doc,
+            prefix: prefix.len(),
+            path: prefix,
+        }
+    }
+
+    fn path(&mut self, field: &str) -> &str {
+        self.path.truncate(self.prefix);
+        self.path.push('/');
+        self.path.push_str(field);
+        &self.path
+    }
+
+    fn str(&mut self, field: &str) -> Option<String> {
+        let doc = self.doc;
+        doc.str(self.path(field))
+    }
+
+    /// An optional field, empty when the feed leaves it out.
+    fn text(&mut self, field: &str) -> String {
+        self.str(field).unwrap_or_default()
+    }
+
+    fn kind(&mut self, field: &str) -> Option<JsonKind> {
+        let doc = self.doc;
+        doc.kind(self.path(field))
+    }
+
+    fn len(&mut self, field: &str) -> Option<usize> {
+        let doc = self.doc;
+        doc.len(self.path(field))
+    }
 }
 
 pub(crate) fn parse(body: &[u8]) -> Option<(Vec<Bet>, String)> {
@@ -41,61 +91,54 @@ pub(crate) fn parse(body: &[u8]) -> Option<(Vec<Bet>, String)> {
     if doc.kind("/data/wagers") != Some(JsonKind::Array) || count > MAX_BETS || count == 0 {
         return None;
     }
-    // Validate all required identifiers before changing persistent state.
     let mut ids = std::collections::BTreeSet::new();
+    let mut bets = Vec::with_capacity(count);
     for i in 0..count {
-        let p = format!("/data/wagers/{i}");
-        let id = doc.str(&format!("{p}/id"))?;
-        if id.is_empty() || id.len() > 100 || !ids.insert(id) {
+        let mut bet = Fields::at(&doc, format!("/data/wagers/{i}"));
+        let id = bet.str("id")?;
+        if id.is_empty() || id.len() > MAX_ID_BYTES || !ids.insert(id.clone()) {
             return None;
         }
-        doc.str(&format!("{p}/title"))?;
-        doc.str(&format!("{p}/status"))?;
-        doc.str(&format!("{p}/claim"))?;
-        doc.str(&format!("{p}/outcome_note"))?;
-        date(&doc.str(&format!("{p}/deadline"))?)?;
-    }
-    let mut bets = Vec::new();
-    for i in 0..count {
-        let p = format!("/data/wagers/{i}");
-        let get = |field: &str| doc.str(&format!("{p}/{field}")).unwrap_or_default();
-        let closed = match doc.kind(&format!("{p}/closed_at")) {
+        let deadline = bet.str("deadline")?;
+        date(&deadline)?;
+        let closed = match bet.kind("closed_at") {
             None | Some(JsonKind::Null) => None,
-            _ => Some(date(&doc.str(&format!("{p}/closed_at"))?)?),
+            _ => Some(date(&bet.str("closed_at")?)?),
         };
         let mut metrics = Vec::new();
-        let value = get("metric/value");
+        let value = bet.text("metric/value");
         if !value.is_empty() {
             metrics.push(format!(
                 "{}: {} · {}",
-                get("metric/label"),
+                bet.text("metric/label"),
                 value,
-                get("metric/detail")
+                bet.text("metric/detail")
             ));
         }
         let mut people = vec![Person {
-            name: doc
-                .str(&format!("{p}/kicom/name"))
-                .unwrap_or_else(|| "Kicom".into()),
-            position: get("kicom/position"),
-            avatar: get("kicom/avatar"),
+            name: bet.str("kicom/name").unwrap_or_else(|| "Kicom".into()),
+            position: bet.text("kicom/position"),
+            avatar: bet.text("kicom/avatar"),
         }];
-        for j in 0..doc.len(&format!("{p}/counterparties")).unwrap_or(0).min(16) {
+        let others = bet.len("counterparties").unwrap_or(0).min(MAX_OPPONENTS);
+        let list = bet.path("counterparties").to_owned();
+        for j in 0..others {
+            let mut person = Fields::at(&doc, format!("{list}/{j}"));
             people.push(Person {
-                name: get(&format!("counterparties/{j}/name")),
-                position: get(&format!("counterparties/{j}/position")),
-                avatar: get(&format!("counterparties/{j}/avatar")),
+                name: person.text("name"),
+                position: person.text("position"),
+                avatar: person.text("avatar"),
             });
         }
         bets.push(Bet {
-            id: get("id"),
-            title: get("title"),
-            status: get("status"),
-            deadline: get("deadline"),
-            subject: get("claim"),
+            id,
+            title: bet.str("title")?,
+            status: bet.str("status")?,
+            deadline,
+            subject: bet.str("claim")?,
             people,
-            stake: get("stake"),
-            outcome: get("outcome_note"),
+            stake: bet.text("stake"),
+            outcome: bet.str("outcome_note")?,
             metrics,
             closed,
         });
@@ -185,11 +228,13 @@ mod tests {
         }
     }
 
+    /// `count` bets in the feed's order: the finished ones first, the open one last.
     fn feed_of(count: usize) -> String {
         let bets: Vec<String> = (0..count)
             .map(|i| {
+                let status = if i + 1 == count { "open" } else { "won" };
                 format!(
-                    r#"{{"id": "bet-{i}", "title": "t", "status": "open", "claim": "c",
+                    r#"{{"id": "bet-{i}", "title": "t", "status": "{status}", "claim": "c",
                         "outcome_note": "", "deadline": "2027-12-31"}}"#
                 )
             })
@@ -202,14 +247,14 @@ mod tests {
     }
 
     #[wasm_test]
-    fn a_feed_too_long_to_read_in_one_callback_is_refused() {
+    fn a_feed_over_the_cap_is_refused_whole() {
         assert_eq!(
             parse(feed_of(MAX_BETS).as_bytes()).map(|(bets, _)| bets.len()),
             Some(MAX_BETS)
         );
         assert!(
             parse(feed_of(MAX_BETS + 1).as_bytes()).is_none(),
-            "reading it would run out of fuel and end the widget"
+            "the open bets come last, so reading part of a feed would drop them"
         );
     }
 }

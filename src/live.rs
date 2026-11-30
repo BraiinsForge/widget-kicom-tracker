@@ -456,7 +456,7 @@ fn overview(body: &mut Body<'_>, b: &Bet, w: f32, h: f32, wide: bool) {
             participant(body, kicom, Side::Kicom, [0.0, 52.0, side, 64.0]);
         }
         let opponents = &b.people[1..];
-        let count = opponents.len().clamp(1, 4);
+        let count = opponents.len().clamp(1, crate::feed::MAX_OPPONENTS);
         let tile = (side - 8.0 * (count - 1) as f32) / count as f32;
         for (i, person) in opponents.iter().take(count).enumerate() {
             participant(
